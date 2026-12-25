@@ -1,4 +1,5 @@
-import { LAYERS } from '../layers.js';
+import { protocolName } from '../journey.hosted.js';
+import { LAYERS, clientName, isProxied } from '../layers.js';
 
 export function HttpText({ message }) {
   return (
@@ -19,7 +20,7 @@ const SAMPLE_SIZE = 12;
 const toHex = (byte) => byte.toString(16).padStart(2, '0');
 const toBits = (byte) => byte.toString(2).padStart(8, '0');
 
-export function Encoding({ message }) {
+export function Encoding({ message, trace }) {
   const hasBody = message.bodyLength > 0;
   // Start at the first text value, which is more interesting than {"message":
   const valueStart = Math.max(message.bodyText.search(/(?<=:")/), 0);
@@ -52,22 +53,33 @@ export function Encoding({ message }) {
         </tbody>
       </table>
       <p className="hint">
-        With https, someone listening in would see something like this instead (scrambled here with a throwaway key):
+        {isProxied(trace)
+          ? 'On the way from you to the host, someone listening in would see something like this (scrambled here with a throwaway key):'
+          : 'With https, someone listening in would see something like this instead (scrambled here with a throwaway key):'}
       </p>
       <p className="scrambled">{message.encrypted.slice(0, 96).match(/../g).join(' ')}</p>
     </>
   );
 }
 
-export function Session({ connection, method, trip }) {
+export function Session({ trace, method, trip }) {
+  const { connection } = trace;
+  const name = clientName(trace);
   const skipped = connection.requestNumber - 1 - connection.earlierRequests.length;
   return (
     <ol className="session">
       <li>
         <b>Opened with a TCP handshake</b>
-        <small>Browser: "Can we talk?" Server: "Yes, can you hear me?" Browser: "Yes."</small>
+        <small>
+          {name}: "Can we talk?" Server: "Yes, can you hear me?" {name}: "Yes."
+        </small>
       </li>
-      {skipped > 0 && <li>{skipped} earlier requests</li>}
+      {skipped > 0 && (
+        <li>
+          {skipped} earlier {skipped === 1 ? 'request' : 'requests'}
+          {isProxied(trace) && <small>These may be from other visitors, so they are not shown.</small>}
+        </li>
+      )}
       {connection.earlierRequests.map((request, i) => (
         <li key={i}>
           <code>{request}</code>
@@ -134,11 +146,11 @@ const DEVICES = [
   { name: 'Router', depth: 3, job: 'Reads the destination IP, lowers "time to live" by one, and adds a new Ethernet header.' },
 ];
 
-export function Hops({ trip }) {
+export function Hops({ trip, trace }) {
   const receiver =
     trip === 'request'
       ? { name: 'Server', depth: 7, job: 'Opens everything, down to your request.' }
-      : { name: 'Your computer', depth: 7, job: 'Opens everything, down to the reply.' };
+      : { name: isProxied(trace) ? 'Proxy' : 'Your computer', depth: 7, job: 'Opens everything, down to the reply.' };
   return (
     <ol className="hops">
       {[...DEVICES, receiver].map(({ name, depth, job }) => (
@@ -156,6 +168,40 @@ export function Hops({ trip }) {
           </div>
         </li>
       ))}
+    </ol>
+  );
+}
+
+/** Only on a host: the two separate connections between the visitor and Express. */
+export function Route({ exchange }) {
+  const { proxy, client, server } = exchange.trace;
+  return (
+    <ol className="route">
+      <li>
+        <b>Your browser</b>
+        <small>{proxy.visitorIp}</small>
+      </li>
+      <li className="route-link">
+        {protocolName(exchange.protocol)}
+        {proxy.scheme === 'https' && ', encrypted'}
+        <small>Not recorded by this app</small>
+      </li>
+      <li>
+        <b>Host's proxy</b>
+        <small>
+          {client.ip}, port {client.port}
+        </small>
+      </li>
+      <li className="route-link" data-recorded="true">
+        HTTP/1.1, readable
+        <small>Recorded. This is what you follow next.</small>
+      </li>
+      <li>
+        <b>Express</b>
+        <small>
+          {server.ip}, port {server.port}
+        </small>
+      </li>
     </ol>
   );
 }

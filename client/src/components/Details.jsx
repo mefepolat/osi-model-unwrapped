@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import HexDump from './HexDump.jsx';
-import { Bits, Encoding, Hops, HttpText, Result, Session } from './views.jsx';
+import { Bits, Encoding, Hops, HttpText, Result, Route, Session } from './views.jsx';
 
 const VIEW_TITLES = {
   http: 'The actual text',
@@ -9,6 +9,7 @@ const VIEW_TITLES = {
   bytes: 'The packet, byte by byte',
   bits: 'The start of the signal',
   hops: 'How far each device looks inside',
+  route: 'Who talks to whom',
   result: 'What React received',
 };
 
@@ -20,7 +21,7 @@ export default function Details({ step, exchange }) {
     <section className="details" data-wide={step.view === 'hops'}>
       {step.view !== 'hops' && (
         <div className="panel">
-          <h3>What this layer knows</h3>
+          <h3>{step.layer ? 'What this layer knows' : 'What we know about this part'}</h3>
           <Fields fields={step.fields} active={activeField} onActivate={pointsAtBytes ? setActiveField : null} />
           <p className="legend">
             <Source measured />: seen by this app. <Source measured={false} />: worked out from the network standards, because
@@ -55,13 +56,15 @@ function View({ step, exchange, activeField }) {
     case 'http':
       return <HttpText message={step.message} />;
     case 'encoding':
-      return <Encoding message={step.message} />;
+      return <Encoding message={step.message} trace={exchange.trace} />;
     case 'session':
-      return <Session connection={exchange.trace.connection} method={exchange.method} trip={step.trip} />;
+      return <Session trace={exchange.trace} method={exchange.method} trip={step.trip} />;
     case 'bits':
       return <Bits message={step.message} />;
     case 'hops':
-      return <Hops trip={step.trip} />;
+      return <Hops trip={step.trip} trace={exchange.trace} />;
+    case 'route':
+      return <Route exchange={exchange} />;
     case 'result':
       return <Result data={exchange.data} />;
     default:

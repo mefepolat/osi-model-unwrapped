@@ -1,18 +1,20 @@
 import http from 'node:http';
 import { randomUUID } from 'node:crypto';
 import express from 'express';
+import { createMessageStore } from './messages.js';
 import { attachWiretap, recordExchanges } from './wiretap.js';
 import { buildTrace } from './trace.js';
 
-const MESSAGES_SHOWN = 3;
 const MESSAGE_MAX_LENGTH = 120;
-const TRACES_KEPT = 50;
+const TRACES_KEPT = 500;
+// The page fetches a recording right after its request, so it is not needed for long.
+const TRACE_LIFETIME_MS = 60_000;
 
 export function createServer() {
   const app = express();
   const server = http.createServer(app);
   const traces = new Map();
-  let messages = [{ id: 1, text: 'Hello from the server' }];
+  const messages = createMessageStore();
 
   attachWiretap(server);
 
@@ -26,8 +28,15 @@ export function createServer() {
       if (!id) return;
       traces.set(id, buildTrace({ id, exchange }));
       if (traces.size > TRACES_KEPT) traces.delete(traces.keys().next().value);
+      setTimeout(() => traces.delete(id), TRACE_LIFETIME_MS).unref();
     }),
   );
+
+  // Replies are personal. No cache between here and the browser may keep them.
+  app.use('/api', (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
 
   // Requests to /api/messages are the ones the page replays.
   app.use('/api/messages', (req, res, next) => {
@@ -38,7 +47,7 @@ export function createServer() {
   app.use(express.json({ limit: '10kb' }));
 
   app.get('/api/messages', (req, res) => {
-    res.json({ messages });
+    res.json({ messages: messages.list(req.get('X-Visitor-Id')) });
   });
 
   app.post('/api/messages', (req, res) => {
@@ -49,9 +58,7 @@ export function createServer() {
     if (text.length > MESSAGE_MAX_LENGTH) {
       return res.status(400).json({ error: `Keep the message under ${MESSAGE_MAX_LENGTH} characters.` });
     }
-    const saved = { id: messages.at(-1).id + 1, text };
-    messages = [...messages, saved].slice(-MESSAGES_SHOWN);
-    res.status(201).json({ saved });
+    res.status(201).json({ saved: messages.add(req.get('X-Visitor-Id'), text) });
   });
 
   app.get('/api/traces/:id', (req, res) => {

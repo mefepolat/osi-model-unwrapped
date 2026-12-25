@@ -80,7 +80,7 @@ test('GET: the recording holds the exact bytes that crossed the socket', async (
 
   assert.deepEqual(httpBytes(trace.request), sent);
   assert.deepEqual(httpBytes(trace.response), received);
-  assert.equal(trace.browser.port, socket.localPort);
+  assert.equal(trace.client.port, socket.localPort);
   assert.equal(trace.server.port, port);
   assert.equal(trace.request.bodyLength, 0);
   assert.equal(trace.connection.requestNumber, 1);

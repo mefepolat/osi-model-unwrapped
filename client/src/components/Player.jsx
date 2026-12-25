@@ -1,4 +1,4 @@
-const SIDE_NAMES = { browser: 'Browser', network: 'Net', server: 'Server' };
+import { clientName } from '../layers.js';
 
 /** Splits the journey into runs of steps on the same trip and side. */
 function groupSteps(journey) {
@@ -11,7 +11,8 @@ function groupSteps(journey) {
   return groups;
 }
 
-export default function Player({ journey, stepIndex, playing, onGoTo, onTogglePlay }) {
+export default function Player({ journey, trace, stepIndex, playing, onGoTo, onTogglePlay }) {
+  const sideNames = { visitor: 'You', client: clientName(trace), network: 'Net', server: 'Server' };
   const groups = groupSteps(journey);
   return (
     <nav className="player" aria-label="Steps">
@@ -35,7 +36,7 @@ export default function Player({ journey, stepIndex, playing, onGoTo, onTogglePl
       <div className="track">
         {['request', 'response'].map((trip) => (
           <div className="track-trip" key={trip}>
-            <button type="button" className="track-title" onClick={() => onGoTo(trip === 'request' ? 0 : journey.length / 2)}>
+            <button type="button" className="track-title" onClick={() => onGoTo(journey.findIndex((step) => step.trip === trip))}>
               {trip === 'request' ? 'Request' : 'Response'}
             </button>
             <div className="track-groups">
@@ -56,7 +57,7 @@ export default function Player({ journey, stepIndex, playing, onGoTo, onTogglePl
                         />
                       ))}
                     </div>
-                    <span>{SIDE_NAMES[group.side]}</span>
+                    <span>{sideNames[group.side]}</span>
                   </div>
                 ))}
             </div>

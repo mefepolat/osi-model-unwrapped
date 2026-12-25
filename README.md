@@ -86,6 +86,35 @@ To use another port, for example 4000:
 | `npm run build` | Builds the React app into `dist`                  |
 | `npm start`     | Runs Express with the built app                   |
 
+## Host your own copy
+
+You can also put the app online, so that others only need a link. The file `render.yaml` has the settings for
+[Render](https://render.com), which has a free plan.
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/mefepolat/osi-model-unwrapped)
+
+1. Click the button and sign in to Render, or create an account.
+2. Check the settings and confirm. Render installs, builds and starts the app.
+3. Open the `onrender.com` address that Render shows you.
+
+Good to know before you share the link:
+
+- The free plan [goes to sleep after 15 minutes without visitors](https://render.com/docs/free). The next visitor waits about
+  a minute.
+- Visitors can't see each other's messages. Messages and recordings are only kept in memory. A recording is deleted after a
+  minute, and everything is gone when the app restarts or goes to sleep.
+- A recording contains the visitor's IP address and browser details, and only that visitor can open it.
+
+Any other host that runs Node.js works too. Build with `npm ci --include=dev && npm run build`, start with `npm start`, and set
+`HOST` to `0.0.0.0`. The app uses the port in `PORT`.
+
+### Why the hosted version looks different
+
+At a hosting company, your browser does not talk to Express directly. It talks to the host's proxy, and the proxy passes the
+request on. Express only sees that last part. The hosted version therefore shows the proxy on the left, with its ports and
+addresses, and adds one step at each end for the trip between you and the host. To follow a request that starts in your own
+browser, run the app on your computer.
+
 ## Things to try
 
 1. Send a GET, then a POST, and compare step 2. A GET has no body to convert.
@@ -132,7 +161,7 @@ Every value on the page is marked **Measured** or **Rebuilt**.
 The operating system adds the headers for layers 4 to 2 and does not show them to normal programs, so the app builds them
 again from the public standards. The checksums are really calculated from your bytes.
 
-Both sides run on your computer, so the packet never reaches a cable, and layers 2 and 1 are skipped in reality. The page
+When you run the app yourself, both sides are on your computer, so the packet never reaches a cable, and layers 2 and 1 are skipped in reality. The page
 shows what would be sent if the server were somewhere else. To see real packets, use [Wireshark](https://www.wireshark.org)
 with its loopback adapter.
 
@@ -142,16 +171,19 @@ The OSI model is also a way of thinking, not a list of programs. Real software b
 
 ```
 server/
-  index.js     starts Express, and Vite inside it during development
-  app.js       the GET and POST routes
-  wiretap.js   records the raw bytes on each connection
-  frame.js     builds TCP, IP and Ethernet headers
-  trace.js     turns a recording into data for the page
+  index.js            starts Express, and Vite inside it during development
+  app.js              the GET and POST routes
+  messages.js         keeps each visitor's messages apart
+  wiretap.js          records the raw bytes on each connection
+  frame.js            builds TCP, IP and Ethernet headers
+  trace.js            turns a recording into data for the page
 client/src/
-  api.js       sends the request, then fetches its recording
-  journey.js   the 30 steps and all their text
-  components/  the page
-test/          server tests
+  api.js              sends the request, then fetches its recording
+  journey.js          the 30 steps and all their text
+  journey.hosted.js   what changes when a host's proxy is involved
+  components/         the page
+test/                 server tests
+render.yaml           settings for hosting on Render
 ```
 
 Each reply carries an `X-Trace-Id` header. The page uses it to fetch the recording from `/api/traces/:id`.
@@ -159,8 +191,9 @@ Each reply carries an `X-Trace-Id` header. The page uses it to fetch the recordi
 Express and React share one port on purpose. A separate Vite server would pass requests along through a proxy, and the page
 would show the proxy's port instead of your browser's.
 
-Messages and recordings are kept in memory, so they disappear when the server stops. The server only accepts connections
-from your own computer. It is made for running locally, not for hosting on the internet as it is.
+The browser makes up a random id and sends it as `X-Visitor-Id`, so the server can keep each visitor's messages apart.
+
+Unless you set `HOST`, the server only accepts connections from your own computer.
 
 ## Licence
 

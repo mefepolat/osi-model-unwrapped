@@ -1,0 +1,15 @@
+# Lets Render (https://render.com) host this app. See "Host your own copy" in the README.
+services:
+  - type: web
+    name: osi-model-unwrapped
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      # Accept connections from Render's proxy, not only from the same computer.
+      - key: HOST
+        value: "0.0.0.0"
+      - key: NODE_VERSION
+        value: "22.20.0"

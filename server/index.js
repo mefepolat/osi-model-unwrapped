@@ -5,13 +5,22 @@ import express from 'express';
 import { createServer } from './app.js';
 import { stopRecording } from './wiretap.js';
 
-// 127.0.0.1 keeps the app private to this computer and always gives IPv4
-// addresses, which are easier to read than IPv6 ones.
-const HOST = '127.0.0.1';
+// 127.0.0.1 keeps the app private to this computer. A hosting company needs
+// HOST=0.0.0.0, which accepts connections from other computers. Both always give
+// IPv4 addresses, which are easier to read than IPv6 ones.
+const LOCAL_ONLY = '127.0.0.1';
+const HOST = process.env.HOST || LOCAL_ONLY;
 const PORT = Number(process.env.PORT) || 3000;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const { app, server } = createServer();
+
+if (HOST !== LOCAL_ONLY) {
+  // A host's proxy keeps connections open for reuse. If we close one first, a
+  // visitor can get a "502 Bad Gateway", so wait longer than the proxy does.
+  server.keepAliveTimeout = 120_000;
+  server.headersTimeout = 125_000;
+}
 
 if (process.argv.includes('--dev')) {
   // Vite runs inside Express instead of on its own port. A separate Vite proxy
@@ -42,8 +51,8 @@ server.on('error', (error) => {
 });
 
 server.listen(PORT, HOST, async () => {
-  const url = `http://${HOST}:${PORT}`;
-  await warmUp(url);
+  const url = `http://${HOST === '0.0.0.0' ? LOCAL_ONLY : HOST}:${PORT}`;
+  await warmUp(url).catch((error) => console.warn('Warm-up failed:', error.message));
   console.log(`Open ${url}`);
 });
 

@@ -1,8 +1,20 @@
-import { useState } from 'react';
-import { formatMs } from '../journey.js';
+import { useEffect, useState } from 'react';
+import { formatMs } from '../format.js';
+
+const SLOW_AFTER_MS = 3000;
 
 export default function RequestBar({ onSend, sending, exchange }) {
   const [message, setMessage] = useState('');
+  const [slow, setSlow] = useState(false);
+
+  useEffect(() => {
+    if (!sending) return;
+    const timer = setTimeout(() => setSlow(true), SLOW_AFTER_MS);
+    return () => {
+      clearTimeout(timer);
+      setSlow(false);
+    };
+  }, [sending]);
 
   function submitPost(event) {
     event.preventDefault();
@@ -14,7 +26,7 @@ export default function RequestBar({ onSend, sending, exchange }) {
       <div className="request">
         <div className="request-text">
           <code>GET /api/messages</code>
-          <p>Ask the server for its latest messages.</p>
+          <p>Ask the server for your latest messages.</p>
         </div>
         <button type="button" className="send" disabled={sending} onClick={() => onSend('GET')}>
           Send GET
@@ -41,7 +53,8 @@ export default function RequestBar({ onSend, sending, exchange }) {
       </form>
 
       <p className="outcome" role="status">
-        {exchange && (
+        {slow && 'Still waiting for the server. A free host can take a minute to wake up.'}
+        {!slow && exchange && (
           <>
             <strong>{exchange.trace.response.startLine.replace('HTTP/1.1 ', '')}</strong> for your {exchange.method}, in{' '}
             {formatMs(exchange.tookMs)}. Below is that trip in slow motion.

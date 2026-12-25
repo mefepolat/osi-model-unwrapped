@@ -1,13 +1,12 @@
-import { LAYERS, layerCaption } from '../layers.js';
-
-const TITLES = { browser: 'Your browser', server: 'Express server' };
+import { LAYERS, isProxied, layerCaption } from '../layers.js';
 
 export default function Stack({ side, step, trace, onOpen }) {
   const onThisSide = step?.side === side;
+  const title = side === 'server' ? 'Express server' : isProxied(trace) ? "Host's proxy" : 'Your browser';
   return (
-    <section className="stack" data-side={side} aria-label={`${TITLES[side]} layers`}>
+    <section className="stack" data-side={side} aria-label={`${title} layers`}>
       <h2>
-        {TITLES[side]}
+        {title}
         {onThisSide && <span className="direction">{step.direction === 'down' ? 'wrapping ↓' : 'unwrapping ↑'}</span>}
       </h2>
       <ol>

@@ -1,4 +1,4 @@
-import { bytesLabel } from '../journey.js';
+import { bytesLabel } from '../format.js';
 
 // Outermost first. Every wrapper stays in the page, even when it is not part of
 // the packet yet, so that it can slide in and out.

@@ -2,11 +2,41 @@
 //
 // Express only shows the parsed result (req.body, req.headers). To show what
 // really travelled, we listen one level lower, on the socket itself.
+//
+// On a host, a proxy sends many visitors' requests over the same connection.
+// Everything recorded here must therefore stay within one request.
 
 import { performance } from 'node:perf_hooks';
 
 const TAP = Symbol('wiretap');
 const HISTORY_LIMIT = 6;
+
+// Bytes past this are counted but not kept, so a huge upload can't fill the memory.
+const MAX_RECORDED_BYTES = 64 * 1024;
+
+function createRecorder() {
+  let chunks = [];
+  let kept = 0;
+  let count = 0;
+  return {
+    add(chunk) {
+      count += chunk.length;
+      if (kept >= MAX_RECORDED_BYTES) return;
+      // Copy, because a small slice would keep the whole original chunk in memory.
+      const part = Buffer.from(chunk.subarray(0, MAX_RECORDED_BYTES - kept));
+      chunks.push(part);
+      kept += part.length;
+    },
+    /** Returns what was recorded and starts again from zero. */
+    take() {
+      const taken = { bytes: Buffer.concat(chunks), count };
+      chunks = [];
+      kept = 0;
+      count = 0;
+      return taken;
+    },
+  };
+}
 
 export function attachWiretap(server) {
   let connectionCount = 0;
@@ -17,8 +47,8 @@ export function attachWiretap(server) {
       openedAt: performance.now(),
       requestCount: 0,
       history: [],
-      received: [],
-      sent: [],
+      received: createRecorder(),
+      sent: createRecorder(),
       // Totals from earlier requests on this connection. TCP numbers every byte,
       // so these give us the real relative sequence numbers.
       totalReceived: 0,
@@ -29,13 +59,13 @@ export function attachWiretap(server) {
 
     // prepend: run before Node's HTTP parser, so the bytes are saved before
     // the parser hands the request to Express.
-    const onData = (chunk) => tap.received.push(chunk);
+    const onData = (chunk) => tap.received.add(chunk);
     socket.prependListener('data', onData);
 
     const originalWrite = socket.write;
     socket.write = function (chunk, encoding, callback) {
       const textEncoding = typeof encoding === 'string' ? encoding : 'utf8';
-      tap.sent.push(typeof chunk === 'string' ? Buffer.from(chunk, textEncoding) : Buffer.from(chunk));
+      tap.sent.add(typeof chunk === 'string' ? Buffer.from(chunk, textEncoding) : chunk);
       return originalWrite.call(this, chunk, encoding, callback);
     };
 
@@ -65,22 +95,32 @@ export function recordExchanges(onExchange) {
     const startedAt = performance.now();
     const requestNumber = ++tap.requestCount;
     const earlierRequests = [...tap.history];
-    tap.history = [...tap.history, `${req.method} ${req.originalUrl}`].slice(-HISTORY_LIMIT);
+    tap.history = [...tap.history, describeRequest(req)].slice(-HISTORY_LIMIT);
 
     const originalEnd = res.end;
     res.end = function (...args) {
-      const result = originalEnd.apply(this, args);
       res.end = originalEnd;
 
+      // Sometimes the answer goes out before the whole request has arrived. The
+      // rest would then be recorded as the start of the next request, which may
+      // be someone else's. Closing the connection makes that impossible.
+      const unfinished = hasBody(req) && !req.complete;
+      if (unfinished) {
+        if (!res.headersSent) res.setHeader('Connection', 'close');
+        res.once('finish', () => req.socket.destroySoon());
+      }
+
+      const result = originalEnd.apply(this, args);
+
       // Every write for this response has now been handed to the socket.
-      const requestBytes = Buffer.concat(tap.received);
-      const responseBytes = Buffer.concat(tap.sent);
+      const received = tap.received.take();
+      const sent = tap.sent.take();
 
       onExchange({
         req,
         res,
-        requestBytes,
-        responseBytes,
+        requestBytes: received.bytes,
+        responseBytes: sent.bytes,
         handledInMs: performance.now() - startedAt,
         connection: {
           id: tap.connectionId,
@@ -92,13 +132,22 @@ export function recordExchanges(onExchange) {
         },
       });
 
-      tap.totalReceived += requestBytes.length;
-      tap.totalSent += responseBytes.length;
-      tap.received = [];
-      tap.sent = [];
+      tap.totalReceived += received.count;
+      tap.totalSent += sent.count;
+      if (unfinished) tap.stop();
       return result;
     };
 
     next();
   };
+}
+
+function hasBody(req) {
+  return Number(req.headers['content-length']) > 0 || req.headers['transfer-encoding'] !== undefined;
+}
+
+/** For the list of earlier requests. Knowing a trace's id is enough to open it, so the id is left out. */
+function describeRequest(req) {
+  const url = req.originalUrl.startsWith('/api/traces/') ? '/api/traces/...' : req.originalUrl;
+  return `${req.method} ${url}`;
 }

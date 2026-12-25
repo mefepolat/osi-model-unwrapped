@@ -21,48 +21,65 @@ const MAX_SEGMENT_SIZE = 1460;
 const RECEIVE_WINDOW = 65535;
 const DEFAULT_TTL = process.platform === 'win32' ? 128 : 64;
 
-// Localhost traffic never reaches a network card, so there are no real MAC
-// addresses to show. The 02: prefix marks these as made-up, local-only ones.
-const BROWSER_MAC = '02:00:00:aa:aa:01';
+// Localhost traffic never reaches a network card, and a host does not reveal its
+// hardware, so there are no real MAC addresses to show. The 02: prefix marks
+// these as made-up, local-only ones.
+const CLIENT_MAC = '02:00:00:aa:aa:01';
 const SERVER_MAC = '02:00:00:bb:bb:02';
+
+// Headers that hosting companies are known to add. Browsers never send these.
+const HOST_HEADERS =
+  /^(x-forwarded-|x-real-ip$|x-request-|x-render-|forwarded$|via$|true-client-ip$|cf-|cdn-loop$|rndr-|render-|fly-|x-amzn-)/i;
 
 const hex = (number, digits) => `0x${number.toString(16).padStart(digits, '0')}`;
 
 export function buildTrace({ id, exchange }) {
   const { req, requestBytes, responseBytes, handledInMs, connection } = exchange;
-  const browser = { ip: plainIpv4(req.socket.remoteAddress), port: req.socket.remotePort, mac: BROWSER_MAC };
+  // Whoever opened the connection: the browser itself, or a host's proxy.
+  const client = { ip: plainIpv4(req.socket.remoteAddress), port: req.socket.remotePort, mac: CLIENT_MAC };
   const server = { ip: plainIpv4(req.socket.localAddress), port: req.socket.localPort, mac: SERVER_MAC };
 
   // Relative sequence numbers, counted from 1 the way Wireshark shows them.
   const requestSeq = 1 + connection.bytesReceivedBefore;
   const responseSeq = 1 + connection.bytesSentBefore;
 
+  const request = describeMessage({ bytes: requestBytes, from: client, to: server, seq: requestSeq, ack: responseSeq });
+  const proxy = describeProxy(req, request.headers);
+
   return {
     id,
     handledInMs,
+    proxy,
     pid: process.pid,
     connection: {
       id: connection.id,
       ageMs: connection.ageMs,
       requestNumber: connection.requestNumber,
-      earlierRequests: connection.earlierRequests,
+      // A proxy's connection carries other visitors' requests too.
+      earlierRequests: proxy ? [] : connection.earlierRequests,
     },
-    browser,
+    client,
     server,
-    request: describeMessage({
-      bytes: requestBytes,
-      from: browser,
-      to: server,
-      seq: requestSeq,
-      ack: responseSeq,
-    }),
+    request,
     response: describeMessage({
       bytes: responseBytes,
       from: server,
-      to: browser,
+      to: client,
       seq: responseSeq,
       ack: requestSeq + requestBytes.length,
     }),
+  };
+}
+
+/** Hosts put a proxy in front of the app. It reports the visitor's address in a header. */
+function describeProxy(req, headers) {
+  const forwardedFor = req.get('X-Forwarded-For');
+  if (!forwardedFor) return null;
+  const first = (value) => value?.split(',')[0].trim();
+  return {
+    visitorIp: first(forwardedFor),
+    scheme: first(req.get('X-Forwarded-Proto')) ?? null,
+    addedHeaders: headers.map(([name]) => name).filter((name) => HOST_HEADERS.test(name)),
   };
 }
 

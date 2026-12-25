@@ -1,34 +1,40 @@
-// Turns one recorded exchange into the 30 steps the page walks through:
-// down the sender's layers, across the network, up the receiver's layers,
-// once for the request and once for the response.
+// Turns one recorded exchange into the steps the page walks through: down the
+// sender's layers, across the network, up the receiver's layers, once for the
+// request and once for the response. That makes 30 steps. On a host there are 32,
+// because the browser reaches Express through a proxy (see journey.hosted.js).
 
+import { bytesLabel, formatMs } from './format.js';
+import { HOSTED_COPY, protocolName } from './journey.hosted.js';
 import { layerByNumber } from './layers.js';
 
 const DOWN = [7, 6, 5, 4, 3, 2, 1];
 const UP = [1, 2, 3, 4, 5, 6, 7];
 
-export const formatMs = (ms) => (ms < 10 ? `${ms.toFixed(1)} ms` : `${Math.round(ms)} ms`);
-export const bytesLabel = (count) => `${count.toLocaleString('en')} ${count === 1 ? 'byte' : 'bytes'}`;
-
 export function buildJourney(exchange) {
   const context = makeContext(exchange);
+  const relay = (trip) => (context.proxied ? [makeRelayStep(context, trip)] : []);
   return [
-    ...DOWN.map((layer) => makeStep(context, 'request', 'browser', 'down', layer)),
+    ...relay('request'),
+    ...DOWN.map((layer) => makeStep(context, 'request', 'client', 'down', layer)),
     makeStep(context, 'request', 'network', 'across', null),
     ...UP.map((layer) => makeStep(context, 'request', 'server', 'up', layer)),
     ...DOWN.map((layer) => makeStep(context, 'response', 'server', 'down', layer)),
     makeStep(context, 'response', 'network', 'across', null),
-    ...UP.map((layer) => makeStep(context, 'response', 'browser', 'up', layer)),
+    ...UP.map((layer) => makeStep(context, 'response', 'client', 'up', layer)),
+    ...relay('response'),
   ];
 }
 
-function makeContext({ method, status, data, tookMs, trace }) {
+function makeContext({ method, status, tookMs, trace, protocol }) {
+  const proxied = Boolean(trace.proxy);
   return {
     method,
     status,
-    data,
     tookMs,
     trace,
+    protocol,
+    proxied,
+    stepCount: proxied ? 32 : 30,
     isPost: method === 'POST',
     failed: status >= 400,
     reused: trace.connection.requestNumber > 1,
@@ -49,6 +55,33 @@ function makeStep(context, trip, side, direction, layerNumber) {
     change: describeChange(direction, layerNumber, message),
     fields: fieldsFor(context, trip, layerNumber, message),
     ...COPY[trip][key](context, message),
+    ...(context.proxied ? HOSTED_COPY[trip][key]?.(context, message) : {}),
+  };
+}
+
+/** Only on a host: the part between the visitor's browser and the proxy, which Express can't record. */
+function makeRelayStep(context, trip) {
+  const { trace, protocol } = context;
+  const { visitorIp, scheme, addedHeaders } = trace.proxy;
+  return {
+    id: `${trip}-relay`,
+    trip,
+    side: 'visitor',
+    direction: null,
+    layer: null,
+    message: trace[trip],
+    ...packetState(null, 7),
+    change: trip === 'request' ? 'As Express will receive it' : 'As Express sent it',
+    fields:
+      trip === 'request'
+        ? [
+            measured('Your address', visitorIp, 'As the host saw it'),
+            measured('Your browser used', protocolName(protocol), 'To talk to the host'),
+            measured('Encryption', scheme === 'https' ? 'https' : 'none', 'Between you and the host'),
+            measured('Headers from the host', String(addedHeaders.length), addedHeaders.join(', ')),
+          ]
+        : fieldsFor(context, trip, 7, trace[trip]),
+    ...HOSTED_COPY[trip].relay(context),
   };
 }
 
@@ -82,9 +115,10 @@ function describeChange(direction, layerNumber, message) {
   return direction === 'down' ? `${bytesLabel(size)} added` : `${bytesLabel(size)} read and removed`;
 }
 
-function fieldsFor({ trace, tookMs }, trip, layerNumber, message) {
-  const measured = (label, value, note) => ({ label, value, note, measured: true });
-  const rebuilt = (label, value, note) => ({ label, value, note, measured: false });
+const measured = (label, value, note) => ({ label, value, note, measured: true });
+const rebuilt = (label, value, note) => ({ label, value, note, measured: false });
+
+function fieldsFor({ trace, tookMs, proxied }, trip, layerNumber, message) {
   const header = (name) => message.headers.find(([key]) => key.toLowerCase() === name)?.[1];
 
   switch (layerNumber) {
@@ -96,6 +130,7 @@ function fieldsFor({ trace, tookMs }, trip, layerNumber, message) {
               measured('Method', first, first === 'GET' ? 'Give me something' : 'Take this'),
               measured('Path', second, 'Which thing on the server'),
               measured('Host', header('host'), 'Which site, if one server runs many'),
+              ...(proxied ? [measured('X-Forwarded-For', trace.proxy.visitorIp, 'Your address, added by the host')] : []),
             ]
           : [
               measured('Status', [second, ...rest].join(' '), 'How it went'),
@@ -109,13 +144,15 @@ function fieldsFor({ trace, tookMs }, trip, layerNumber, message) {
         measured('Content-Type', header('content-type') ?? 'not sent', 'How to read the body'),
         measured('Body size', bytesLabel(message.bodyLength), 'Counted in bytes, not characters'),
         measured('Characters', String([...message.bodyText].length), 'Letters like ü and emoji need more than one byte'),
-        measured('Encryption', 'none, this is http', 'With https it would happen around here'),
+        proxied
+          ? measured('Encryption', 'none on this part', 'The proxy has already removed it')
+          : measured('Encryption', 'none, this is http', 'With https it would happen around here'),
       ];
     case 5:
       return [
         measured('Connection', `number ${trace.connection.id}`, 'Counted since the server started'),
         measured('Open for', formatMs(trace.connection.ageMs), 'When this request arrived'),
-        measured('Request on it', `number ${trace.connection.requestNumber}`, 'Pages and scripts count too'),
+        measured('Request on it', `number ${trace.connection.requestNumber}`, proxied ? 'Other visitors count too' : 'Pages and scripts count too'),
       ];
     case 4:
       return message.fields.tcp;
@@ -175,7 +212,7 @@ const COPY = {
     }),
     down4: ({ trace }, message) => ({
       title: 'TCP adds port numbers',
-      text: `Many programs share one computer, so each conversation gets a port number. ${trace.browser.port} leads back to your browser, and ${trace.server.port} leads to Express. TCP also numbers the bytes, starting here at ${message.seq}, so the other side can sort them and ask again for any that go missing.`,
+      text: `Many programs share one computer, so each conversation gets a port number. ${trace.client.port} leads back to your browser, and ${trace.server.port} leads to Express. TCP also numbers the bytes, starting here at ${message.seq}, so the other side can sort them and ask again for any that go missing.`,
       aside: segmentsNote(message),
       analogy: 'You add the flat number, because many people live at the same address.',
       tryIt: `Run this in a terminal: netstat -ano | findstr :${trace.server.port}`,
@@ -279,7 +316,7 @@ const COPY = {
     }),
     down6: (context, message) => ({
       title: 'The object becomes numbers',
-      text: `res.json() turned a JavaScript object on the server into JSON text, then into ${bytesLabel(message.bodyLength)}. The Content-Length header tells the browser how many to expect.`,
+      text: `res.json() turned a JavaScript object on the server into JSON text, then into ${bytesLabel(message.bodyLength)}. The Content-Length header tells the other side how many to expect.`,
       analogy: 'The answer is written in the same shared language.',
       view: 'encoding',
     }),
@@ -291,7 +328,7 @@ const COPY = {
     }),
     down4: ({ trace }, message) => ({
       title: 'The ports swap places',
-      text: `Now ${trace.server.port} is the sender and ${trace.browser.port} is the destination. The acknowledgement number, ${message.ack}, tells the browser that its whole request arrived.`,
+      text: `Now ${trace.server.port} is the sender and ${trace.client.port} is the destination. The acknowledgement number, ${message.ack}, tells the browser that its whole request arrived.`,
       aside: segmentsNote(message),
       analogy: 'The sender and receiver trade places on the envelope.',
       view: 'bytes',
@@ -336,13 +373,13 @@ const COPY = {
     }),
     up3: ({ trace }) => ({
       title: 'The address is yours',
-      text: `The destination, ${trace.browser.ip}, is this computer. The IP wrapper is removed and TCP takes over.`,
+      text: `The destination, ${trace.client.ip}, is this computer. The IP wrapper is removed and TCP takes over.`,
       analogy: 'It is at your building.',
       view: 'bytes',
     }),
     up4: ({ trace }) => ({
       title: 'The port leads back to the browser',
-      text: `Your system sees port ${trace.browser.port} and knows which program is waiting. Without ports, it could not tell your browser's data from, say, a game's.`,
+      text: `Your system sees port ${trace.client.port} and knows which program is waiting. Without ports, it could not tell your browser's data from, say, a game's.`,
       analogy: 'It lands in your mailbox, not the one next to it.',
       view: 'bytes',
     }),
@@ -359,9 +396,9 @@ const COPY = {
       analogy: 'You read the reply in a language you know.',
       view: 'encoding',
     }),
-    up7: ({ tookMs, failed }) => ({
+    up7: ({ tookMs, failed, stepCount }) => ({
       title: failed ? 'React has the answer: no' : 'React has the answer',
-      text: `You have just walked through 30 steps. The real thing took ${formatMs(tookMs)}, there and back.`,
+      text: `You have just walked through ${stepCount} steps. The real thing took ${formatMs(tookMs)}, there and back.`,
       analogy: 'You read the reply.',
       tryIt: failed
         ? 'Now send a POST with some text in it and compare the status line.'

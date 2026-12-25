@@ -125,6 +125,15 @@ pre {
   color: var(--muted);
 }
 
+.hosted-note {
+  max-width: 80ch;
+  margin: -0.5rem 0 1rem;
+}
+
+.hosted-note a {
+  color: var(--tcp);
+}
+
 .requests {
   display: grid;
   grid-template-columns: 1fr 1.4fr;
@@ -791,6 +800,36 @@ pre {
   display: block;
   font-size: 0.875rem;
   color: var(--muted);
+}
+
+.route li {
+  padding: 0.5rem 0.875rem;
+  background: var(--page);
+  border-radius: 6px;
+}
+
+.route small {
+  display: block;
+  font-size: 0.875rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.route .route-link {
+  margin-left: 1.5rem;
+  padding: 0.625rem 0 0.625rem 1rem;
+  background: none;
+  border-left: 3px dashed var(--neutral);
+  border-radius: 0;
+}
+
+.route .route-link[data-recorded='true'] {
+  font-weight: 700;
+  border-left: 3px solid var(--ink);
+}
+
+.route .route-link small {
+  font-weight: 400;
 }
 
 .wave {
