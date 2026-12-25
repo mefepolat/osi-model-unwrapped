@@ -7,6 +7,8 @@
 
 import { bytesLabel, formatMs } from './format.js';
 
+const SKIPPED_NOTE =
+  'The proxy hands the request to Express on the same computer, so the system really skips this layer. This is what would be sent if they ran on two machines.';
 const HARDWARE_NOTE =
   "The host takes care of this layer, and a program can't see it. The MAC addresses here are made up, but the header has the real format.";
 
@@ -55,19 +57,29 @@ export const HOSTED_COPY = {
       text: `Many programs share one computer, so each conversation gets a port number. ${trace.client.port} leads back to the proxy, and ${trace.server.port} leads to Express. Your browser used a port of its own to reach the host, but Express never sees it. TCP also numbers the bytes, starting here at ${message.seq}, so none get lost or mixed up.`,
       tryIt: 'Run "netstat -n" in a terminal to see the ports your own computer is using right now.',
     }),
-    down3: ({ trace }) => ({
-      text: `The IP header says which computer sent this and which one should get it. Here that is ${trace.client.ip} for the proxy and ${trace.server.ip} for Express. Your own address is not in this header. The proxy wrote it into X-Forwarded-For, up at layer 7.`,
+    down3: ({ trace, sameComputer }) => ({
+      text: `The IP header says which computer sent this and which one should get it. ${
+        sameComputer
+          ? `Here both are ${trace.server.ip}, because the last piece of the host's proxy runs on the same computer as Express.`
+          : `Here that is ${trace.client.ip} for the proxy and ${trace.server.ip} for Express.`
+      } Your own address is not in this header. The proxy wrote it into X-Forwarded-For, up at layer 7.`,
       tryIt: undefined,
     }),
-    down2: () => ({
+    down2: ({ sameComputer }) => ({
       text: 'An IP address names the final destination. A MAC address names just the next device on the way, such as a router. This header is replaced at every router. A check value at the end reveals bits damaged on the way.',
-      aside: HARDWARE_NOTE,
+      aside: sameComputer ? SKIPPED_NOTE : HARDWARE_NOTE,
       tryIt: 'Run "ipconfig /all" on Windows, or "ifconfig" on macOS, to find the MAC address of your own network card.',
     }),
-    down1: () => ({ aside: SIGNAL_NOTE }),
-    across: () => ({
-      text: "Between the proxy and Express, the packet may pass switches and routers in the host's data centre. A switch reads the Ethernet header and stops there. A router goes one layer deeper, reads the IP address, and wraps the packet in a new Ethernet header for the next stop.",
-      aside: 'The proxy is different. It opens everything up to layer 7, which is why you have to trust a host with your data.',
+    down1: ({ sameComputer }) => ({ aside: sameComputer ? SKIPPED_NOTE : SIGNAL_NOTE }),
+    across: ({ sameComputer }) => ({
+      text: `${
+        sameComputer
+          ? 'On its way from you to the host, your request passed switches and routers.'
+          : "Between the proxy and Express, the packet may pass switches and routers in the host's data centre."
+      } A switch reads the Ethernet header and stops there. A router goes one layer deeper, reads the IP address, and wraps the packet in a new Ethernet header for the next stop.`,
+      aside: `${
+        sameComputer ? 'On this last part there are no devices in between, because both programs run on one computer. ' : ''
+      }The proxy is different from a router. It opens everything up to layer 7, which is why you have to trust a host with your data.`,
     }),
     up1: () => ({
       text: "The server's network card measures the signal and writes down ones and zeros. From here on, every step undoes what the proxy's side did, in the opposite order.",
@@ -94,8 +106,13 @@ export const HOSTED_COPY = {
     down3: () => ({
       text: "The server learned the proxy's address from the packet it received, so it knows where to reply. It does not need to know how to reach you.",
     }),
-    down2: () => ({ aside: HARDWARE_NOTE }),
-    across: () => ({ aside: 'After this part, the proxy still has to send the reply across the internet to you.' }),
+    down2: ({ sameComputer }) => ({ aside: sameComputer ? SKIPPED_NOTE : HARDWARE_NOTE }),
+    across: ({ sameComputer }) => ({
+      text: sameComputer
+        ? 'Here the reply stays on one computer. On its way from the host to you, it passes the same kinds of devices as before, and each one again opens only the layers it needs.'
+        : 'The same kinds of devices pass the reply along, and each one again opens only the layers it needs.',
+      aside: 'After this part, the proxy still has to send the reply across the internet to you.',
+    }),
     up1: () => ({
       title: "The proxy's network card hears the signal",
       text: "Ones and zeros again, this time on the proxy's side.",
@@ -106,9 +123,9 @@ export const HOSTED_COPY = {
       text: `The check value matches ${message.fcs}, and the MAC address is the proxy's. The Ethernet wrapper is removed.`,
       analogy: 'The depot accepts the parcel.',
     }),
-    up3: ({ trace }) => ({
+    up3: ({ trace, sameComputer }) => ({
       title: "The address is the proxy's",
-      text: `The destination, ${trace.client.ip}, is the proxy's computer. The IP wrapper is removed and TCP takes over.`,
+      text: `The destination, ${trace.client.ip}, is ${sameComputer ? 'this same computer, where the proxy runs too' : "the proxy's computer"}. The IP wrapper is removed and TCP takes over.`,
       analogy: 'It is at the right building.',
     }),
     up4: ({ trace }) => ({

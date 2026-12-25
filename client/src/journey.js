@@ -34,6 +34,8 @@ function makeContext({ method, status, tookMs, trace, protocol }) {
     trace,
     protocol,
     proxied,
+    // Some hosts run the last piece of their proxy on the same machine as Express.
+    sameComputer: trace.client.ip === trace.server.ip,
     stepCount: proxied ? 32 : 30,
     isPost: method === 'POST',
     failed: status >= 400,
