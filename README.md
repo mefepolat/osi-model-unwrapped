@@ -2,11 +2,15 @@
 
 **An interactive OSI model visualizer that uses a real request, not a made-up one.**
 
+### [Try it live: osi-model-unwrapped.onrender.com](https://osi-model-unwrapped.onrender.com)
+
+Nothing to install. The first visit can take a minute, because the free server goes to sleep when nobody uses it.
+
 The OSI model is hard to picture because you never see it happen. This app sends one real GET or POST request from React to
 an Express server, records the bytes, and replays the trip in 30 steps: down through the browser's seven layers, across the
 network, up through the server's layers, and back.
 
-![The app at layer 2. The message sits inside HTTP, TCP, IP and Ethernet wrappers, between the browser's layers and the server's layers.](docs/screenshot.jpg)
+[![The app at layer 2. The message sits inside HTTP, TCP, IP and Ethernet wrappers, between the browser's layers and the server's layers.](docs/screenshot.jpg)](https://osi-model-unwrapped.onrender.com)
 
 - See your message get wrapped by HTTP, TCP, IP and Ethernet, then unwrapped on the other side.
 - Point at a port, an address or a checksum to find its exact bytes in the packet.
@@ -86,34 +90,20 @@ To use another port, for example 4000:
 | `npm run build` | Builds the React app into `dist`                  |
 | `npm start`     | Runs Express with the built app                   |
 
+## About the live version
+
+- **Your messages are private.** Other visitors can't see them. Messages and recordings are only kept in memory. A recording
+  contains your IP address and browser details, only you can open it, and it is deleted after a minute.
+- **It shows a proxy on the left.** At a hosting company, your browser does not talk to Express directly. It talks to the
+  host's proxy, and the proxy passes the request on. Express only sees that last part, so the live version follows that part
+  and adds one step at each end for the trip between you and the host.
+- **Run the app on your computer** to follow a request that starts in your own browser.
+
 ## Host your own copy
 
-You can also put the app online, so that others only need a link. The file `render.yaml` has the settings for
-[Render](https://render.com), which has a free plan.
-
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/mefepolat/osi-model-unwrapped)
-
-1. Click the button and sign in to Render, or create an account.
-2. Check the settings and confirm. Render installs, builds and starts the app.
-3. Open the `onrender.com` address that Render shows you.
-
-Good to know before you share the link:
-
-- The free plan [goes to sleep after 15 minutes without visitors](https://render.com/docs/free). The next visitor waits about
-  a minute.
-- Visitors can't see each other's messages. Messages and recordings are only kept in memory. A recording is deleted after a
-  minute, and everything is gone when the app restarts or goes to sleep.
-- A recording contains the visitor's IP address and browser details, and only that visitor can open it.
-
-Any other host that runs Node.js works too. Build with `npm ci --include=dev && npm run build`, start with `npm start`, and set
-`HOST` to `0.0.0.0`. The app uses the port in `PORT`.
-
-### Why the hosted version looks different
-
-At a hosting company, your browser does not talk to Express directly. It talks to the host's proxy, and the proxy passes the
-request on. Express only sees that last part. The hosted version therefore shows the proxy on the left, with its ports and
-addresses, and adds one step at each end for the trip between you and the host. To follow a request that starts in your own
-browser, run the app on your computer.
+The app runs on any host that supports Node.js. Build it with `npm ci --include=dev && npm run build`, start it with
+`npm start`, and set `HOST` to `0.0.0.0`. The app uses the port in `PORT`. On [Render](https://render.com), create a new
+Blueprint from your fork, and `render.yaml` fills in these settings.
 
 ## Things to try
 
